@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>無料オンライン動画変換ツール</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 600px; margin: 20px auto; padding: 15px; text-align: center; background: #f0f2f5; color: #333; }
+    .card { background: white; padding: 25px 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; font-size: 22px; color: #1a1a1a; }
+    p.desc { font-size: 14px; color: #666; line-height: 1.5; margin-bottom: 20px; }
+    .notice { background: #fff8e6; border: 1px solid #ffe58f; color: #8c6d1f; font-size: 12px; padding: 10px; border-radius: 8px; margin-bottom: 15px; text-align: left; }
+    input[type="file"], select, button { margin: 10px 0; padding: 12px; font-size: 16px; width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid #ccc; }
+    button { background: #007bff; color: white; border: none; cursor: pointer; font-weight: bold; transition: background 0.2s; }
+    button:hover { background: #0056b3; }
+    button:disabled { background: #cccccc; cursor: not-allowed; }
+    #status { margin-top: 15px; font-size: 14px; font-weight: bold; color: #444; min-height: 20px; }
+    .progress-container { width: 100%; background-color: #e9ecef; border-radius: 8px; margin-top: 10px; display: none; overflow: hidden; }
+    .progress-bar { width: 0%; height: 10px; background-color: #007bff; transition: width 0.2s; }
+    a.download-btn { display: block; margin-top: 20px; padding: 14px; background: #28a745; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 16px; }
+  </style>
+  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com"></script>
+</head>
+<body>
+
+<div class="card">
+  <h2>無料オンライン動画変換</h2>
+  <p class="desc">サーバーにアップロードせず、お使いの端末内で安全に変換します。</p>
+  
+  <div class="notice">
+    ⚠️ <strong>スマホをご利用の方へ：</strong><br>
+    ・100MB以下の短い動画を推奨します。<br>
+    ・変換中は画面を閉じたりスリープにしないでください。
+  </div>
+
+  <input type="file" id="uploader" accept="video/*">
+
+  <select id="format">
+    <option value="mp4">MP4 に変換（標準・高互換）</option>
+    <option value="webm">WebM に変換（軽量）</option>
+    <option value="gif">GIFアニメーション に変換</option>
+    <option value="mp3">MP3 に変換（音声のみ抽出）</option>
+  </select>
+
+  <button id="convert-btn" disabled>変換エンジンを準備中...</button>
+
+  <div class="progress-container" id="progress-container">
+    <div class="progress-bar" id="progress-bar"></div>
+  </div>
+  <div id="status">初期化しています。しばらくお待ちください...</div>
+  <div id="download-area"></div>
+</div>
+
+<script>
+  const { FFmpeg } = FFmpegWASM;
+  const { fetchFile, toBlobURL } = FFmpegUtil;
+  const ffmpeg = new FFmpeg();
+
+  const uploader = document.getElementById('uploader');
+  const formatSelect = document.getElementById('format');
+  const convertBtn = document.getElementById('convert-btn');
+  const statusText = document.getElementById('status');
+  const downloadArea = document.getElementById('download-area');
+  const progressContainer = document.getElementById('progress-container');
+  const progressBar = document.getElementById('progress-bar');
+
+  // 進行状況の更新
+  ffmpeg.on('progress', ({ progress }) => {
+    const percent = Math.min(100, Math.max(0, Math.round(progress * 100)));
+    progressBar.style.width = percent + '%';
+    statusText.innerText = `変換中... ${percent}%`;
+  });
+
+  // FFmpegの初期化
+  async function loadFFmpeg() {
+    try {
+      const baseURL = 'https://unpkg.com';
+      await ffmpeg.load({
+        coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
+        wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
+      });
+      statusText.innerText = '準備完了！動画を選択して変換を押してください。';
+      convertBtn.innerText = '変換を開始する';
+      convertBtn.disabled = false;
+    } catch (e) {
+      statusText.innerText = 'エラー: 変換エンジンの読み込みに失敗しました。ブラウザを再読み込みしてください。';
+      console.error(e);
+    }
+  }
+
+  loadFFmpeg();
+
+  // 変換処理
+  convertBtn.addEventListener('click', async () => {
+    const file = uploader.files[0];
+    if (!file) {
+      alert('動画ファイルを選択してください。');
+      return;
+    }
+
+    // スマホ落ち防止のサイズ警告（100MB以上）
+    if (file.size > 100 * 1024 * 1024) {
+      const proceed = confirm('ファイルサイズが100MBを超えています。スマホではメモリ不足でエラーになる可能性がありますが、続行しますか？');
+      if (!proceed) return;
+    }
+
+    convertBtn.disabled = true;
+    convertBtn.innerText = '処理中...';
+    downloadArea.innerHTML = '';
+    progressContainer.style.display = 'block';
+    progressBar.style.width = '0%';
+
+    const targetFormat = formatSelect.value;
+    const ext = file.name.split('.').pop();
+    const inputName = `input.${ext}`;
+    const outputName = `output.${targetFormat}`;
+
+    try {
+      statusText.innerText = '動画を読み込み中...';
+      await ffmpeg.writeFile(inputName, await fetchFile(file));
+
+      statusText.innerText = '変換を開始します...';
+      
+      // フォーマットに応じた高速化コマンド
+      let args = ['-i', inputName];
+      if (targetFormat === 'mp4') {
+        args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac');
+      } else if (targetFormat === 'webm') {
+        args.push('-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libvorbis');
+      } else if (targetFormat === 'gif') {
+        args.push('-vf', 'fps=10,scale=320:-1:flags=lanczos');
+      }
+      args.push(outputName);
+
+      await ffmpeg.exec(args);
+
+      statusText.innerText = '変換完了！下のボタンから保存できます。';
+      progressBar.style.width = '100%';
+      
+      const data = await ffmpeg.readFile(outputName);
+      const mimeType = targetFormat === 'mp3' ? 'audio/mp3' : (targetFormat === 'gif' ? 'image/gif' : `video/${targetFormat}`);
+      const url = URL.createObjectURL(new Blob([data.buffer], { type: mimeType }));
+      
+      downloadArea.innerHTML = `<a href="${url}" download="converted.${targetFormat}" class="download-btn">変換したファイルを保存する</a>`;
+      
+      // メモリ解放
+      await ffmpeg.deleteFile(inputName);
+      await ffmpeg.deleteFile(outputName);
+    } catch (e) {
+      statusText.innerText = '変換中にエラーが発生しました（メモリ不足または非対応の形式です）。';
+      console.error(e);
+    } finally {
+      convertBtn.disabled = false;
+      convertBtn.innerText = '別の動画を変換する';
+    }
+  });
+</script>
+
+</body>
+</html>
